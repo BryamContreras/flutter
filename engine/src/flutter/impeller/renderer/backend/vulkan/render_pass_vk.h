@@ -17,6 +17,7 @@ namespace impeller {
 
 class CommandBufferVK;
 class SamplerVK;
+struct FramebufferAndRenderPass;
 
 class RenderPassVK final : public RenderPass {
  public:
@@ -142,7 +143,8 @@ class RenderPassVK final : public RenderPass {
 
   SharedHandleVK<vk::Framebuffer> CreateVKFramebuffer(
       const ContextVK& context,
-      const vk::RenderPass& pass) const;
+      const vk::RenderPass& pass,
+      FramebufferAndRenderPass& cached) const;
 
   RenderPassVK(const RenderPassVK&) = delete;
 

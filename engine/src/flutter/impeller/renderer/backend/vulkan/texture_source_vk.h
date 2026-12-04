@@ -20,8 +20,11 @@
 namespace impeller {
 
 // These methods should only be used by render_pass_vk.h
+struct FramebufferAttachmentsVK;
+
 struct FramebufferAndRenderPass {
   SharedHandleVK<vk::Framebuffer> framebuffer = nullptr;
+  std::shared_ptr<const FramebufferAttachmentsVK> attachments;
   SharedHandleVK<vk::RenderPass> render_pass = nullptr;
 };
 

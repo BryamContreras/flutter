@@ -5,12 +5,79 @@
 #include "flutter/testing/testing.h"  // IWYU pragma: keep
 #include "gtest/gtest.h"
 #include "impeller/core/formats.h"
+#include "impeller/renderer/backend/vulkan/pipeline_library_vk.h"
 #include "impeller/renderer/backend/vulkan/render_pass_builder_vk.h"
 #include "impeller/renderer/backend/vulkan/test/mock_vulkan.h"
 #include "vulkan/vulkan_enums.hpp"
 
 namespace impeller {
 namespace testing {
+
+TEST(RenderPassBuilder, ReusesOnlyIdenticalLiveDescriptionsInTheSameLibrary) {
+  auto context = MockVulkanContextBuilder().Build();
+  auto& library = PipelineLibraryVK::Cast(*context->GetPipelineLibrary());
+  auto make = [](LoadAction load, vk::ImageLayout layout, size_t index) {
+    RenderPassBuilderVK builder;
+    builder.SetColorAttachment(index, PixelFormat::kR8G8B8A8UNormInt,
+                               SampleCount::kCount1, load, StoreAction::kStore,
+                               layout);
+    return builder;
+  };
+  auto layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+  auto get = [&](LoadAction load, vk::ImageLayout initial_layout) {
+    return library.GetOrCreateRenderPass(make(load, initial_layout, 0), "test");
+  };
+  auto pass = get(LoadAction::kLoad, layout);
+  ASSERT_TRUE(pass);
+  EXPECT_EQ(pass, get(LoadAction::kLoad, layout));
+  EXPECT_NE(pass, get(LoadAction::kLoad, vk::ImageLayout::eGeneral));
+  EXPECT_NE(pass, get(LoadAction::kClear, layout));
+  EXPECT_FALSE(make(LoadAction::kLoad, layout, 0) ==
+               make(LoadAction::kLoad, layout, 1));
+  auto another = MockVulkanContextBuilder().Build();
+  auto& second = PipelineLibraryVK::Cast(*another->GetPipelineLibrary());
+  EXPECT_NE(pass, second.GetOrCreateRenderPass(make(LoadAction::kLoad, layout, 0),
+                                               "test"));
+  std::weak_ptr<SharedObjectVKT<vk::RenderPass>> weak = pass;
+  pass.reset();
+  EXPECT_TRUE(weak.expired());
+}
+
+TEST(RenderPassBuilder, RecycledPassStillRequiresExactDescription) {
+  auto context = MockVulkanContextBuilder().Build();
+  auto& library = PipelineLibraryVK::Cast(*context->GetPipelineLibrary());
+  auto get = [&](LoadAction load, vk::ImageLayout layout,
+                 SharedHandleVK<vk::RenderPass> recycled,
+                 bool allow_sharing) {
+    RenderPassBuilderVK builder;
+    builder.SetColorAttachment(0, PixelFormat::kR8G8B8A8UNormInt,
+                               SampleCount::kCount1, load, StoreAction::kStore,
+                               layout);
+    return library.GetOrCreateRenderPass(std::move(builder), "test", recycled,
+                                        allow_sharing);
+  };
+  const auto shader_read = vk::ImageLayout::eShaderReadOnlyOptimal;
+  const auto general = vk::ImageLayout::eGeneral;
+  for (bool allow_sharing : {false, true}) {
+    auto clear = get(LoadAction::kClear, shader_read, nullptr, allow_sharing);
+    ASSERT_TRUE(clear);
+    // The initial layout is undefined for a clear; it does not affect
+    // equality. Debug naming should still allow this same-texture hit.
+    EXPECT_EQ(clear, get(LoadAction::kClear, general, clear, allow_sharing));
+    auto overwrite = get(LoadAction::kDontCare, general, clear, allow_sharing);
+    ASSERT_TRUE(overwrite);
+    EXPECT_NE(clear, overwrite);
+    auto next_clear =
+        get(LoadAction::kClear, shader_read, overwrite, allow_sharing);
+    ASSERT_TRUE(next_clear);
+    EXPECT_NE(next_clear, overwrite);
+    auto load = get(LoadAction::kLoad, shader_read, next_clear, allow_sharing);
+    ASSERT_TRUE(load);
+    EXPECT_NE(next_clear, load);
+    EXPECT_EQ(load, get(LoadAction::kLoad, shader_read, load, allow_sharing));
+    EXPECT_NE(load, get(LoadAction::kLoad, general, load, allow_sharing));
+  }
+}
 
 TEST(RenderPassBuilder, CreatesRenderPassWithNoDepthStencil) {
   RenderPassBuilderVK builder = RenderPassBuilderVK();

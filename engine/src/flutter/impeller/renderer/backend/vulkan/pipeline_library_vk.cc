@@ -13,16 +13,58 @@
 #include "impeller/renderer/backend/vulkan/context_vk.h"
 #include "impeller/renderer/backend/vulkan/formats_vk.h"
 #include "impeller/renderer/backend/vulkan/pipeline_vk.h"
+#include "impeller/renderer/backend/vulkan/render_pass_builder_vk.h"
 #include "impeller/renderer/backend/vulkan/shader_function_vk.h"
 
 namespace impeller {
+
+struct PipelineLibraryVK::RenderPassCache {
+  struct Entry {
+    RenderPassBuilderVK description;
+    std::weak_ptr<SharedObjectVKT<vk::RenderPass>> pass;
+  };
+  Mutex mutex;
+  std::vector<Entry> entries IPLR_GUARDED_BY(mutex);
+};
+
+SharedHandleVK<vk::RenderPass> PipelineLibraryVK::GetOrCreateRenderPass(
+    RenderPassBuilderVK builder,
+    std::string_view label,
+    const SharedHandleVK<vk::RenderPass>& recycled,
+    bool allow_sharing) {
+  auto& cache = *render_pass_cache_;
+  Lock lock(cache.mutex);
+  for (const auto& entry : cache.entries) {
+    if (builder == entry.description) {
+      if (auto pass = entry.pass.lock();
+          pass && (allow_sharing || pass == recycled)) {
+        return pass;
+      }
+    }
+  }
+  std::erase_if(cache.entries,
+                [](const auto& entry) { return entry.pass.expired(); });
+  auto device = device_holder_.lock();
+  if (!device) {
+    return nullptr;
+  }
+  auto pass = builder.Build(device->GetDevice());
+  if (!pass) {
+    return nullptr;
+  }
+  ContextVK::SetDebugName(device->GetDevice(), pass.get(), label);
+  auto shared = MakeSharedVK(std::move(pass));
+  cache.entries.push_back({std::move(builder), shared});
+  return shared;
+}
 
 PipelineLibraryVK::PipelineLibraryVK(
     const std::shared_ptr<DeviceHolderVK>& device_holder,
     std::shared_ptr<const Capabilities> caps,
     fml::UniqueFD cache_directory,
     std::shared_ptr<fml::ConcurrentTaskRunner> worker_task_runner)
-    : device_holder_(device_holder),
+    : render_pass_cache_(std::make_unique<RenderPassCache>()),
+      device_holder_(device_holder),
       pso_cache_(std::make_shared<PipelineCacheVK>(std::move(caps),
                                                    device_holder,
                                                    std::move(cache_directory))),

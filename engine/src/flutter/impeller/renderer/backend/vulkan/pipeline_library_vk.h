@@ -14,6 +14,7 @@
 #include "impeller/renderer/backend/vulkan/compute_pipeline_vk.h"
 #include "impeller/renderer/backend/vulkan/pipeline_cache_vk.h"
 #include "impeller/renderer/backend/vulkan/pipeline_vk.h"
+#include "impeller/renderer/backend/vulkan/shared_object_vk.h"
 #include "impeller/renderer/backend/vulkan/vk.h"
 #include "impeller/renderer/pipeline.h"
 #include "impeller/renderer/pipeline_compile_queue.h"
@@ -22,6 +23,7 @@
 namespace impeller {
 
 class ContextVK;
+class RenderPassBuilderVK;
 
 class PipelineLibraryVK final
     : public PipelineLibrary,
@@ -32,6 +34,12 @@ class PipelineLibraryVK final
 
   void DidAcquireSurfaceFrame();
 
+  SharedHandleVK<vk::RenderPass> GetOrCreateRenderPass(
+      RenderPassBuilderVK builder,
+      std::string_view label,
+      const SharedHandleVK<vk::RenderPass>& recycled = nullptr,
+      bool allow_sharing = true);
+
   const std::shared_ptr<PipelineCacheVK>& GetPSOCache() const;
 
   const std::shared_ptr<fml::ConcurrentTaskRunner>& GetWorkerTaskRunner() const;
@@ -39,6 +47,8 @@ class PipelineLibraryVK final
  private:
   friend ContextVK;
 
+  struct RenderPassCache;
+  std::unique_ptr<RenderPassCache> render_pass_cache_;
   std::weak_ptr<DeviceHolderVK> device_holder_;
   std::shared_ptr<PipelineCacheVK> pso_cache_;
   std::shared_ptr<fml::ConcurrentTaskRunner> worker_task_runner_;

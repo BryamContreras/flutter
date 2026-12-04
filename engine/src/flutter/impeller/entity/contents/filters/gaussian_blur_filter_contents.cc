@@ -400,6 +400,41 @@ DownsamplePassArgs CalculateDownsamplePassArgs(
   }
 }
 
+// Only use the full-overwrite optimization on the verified linear UNORM
+// formats. Floating-point blending with a transparent destination can change
+// the sign of zero; retain the original Clear/SrcOver behavior there.
+constexpr bool CanOverwriteGaussian(PixelFormat format) {
+  return format == PixelFormat::kR8G8B8A8UNormInt ||
+         format == PixelFormat::kB8G8R8A8UNormInt;
+}
+
+static_assert(CanOverwriteGaussian(PixelFormat::kR8G8B8A8UNormInt));
+static_assert(CanOverwriteGaussian(PixelFormat::kB8G8R8A8UNormInt));
+static_assert(!CanOverwriteGaussian(PixelFormat::kR16G16B16A16Float));
+static_assert(!CanOverwriteGaussian(PixelFormat::kR32G32B32A32Float));
+static_assert(!CanOverwriteGaussian(PixelFormat::kR8G8B8A8UNormIntSRGB));
+static_assert(!CanOverwriteGaussian(PixelFormat::kB8G8R8A8UNormIntSRGB));
+
+// The private single-sample unit quad writes every pixel, including the
+// transparent gutter. Its target can also be reused by the horizontal pass.
+fml::StatusOr<RenderTarget> MakeGaussianSubpass(
+    const ContentContext& renderer,
+    ISize size,
+    const std::shared_ptr<CommandBuffer>& command_buffer,
+    const ContentContext::SubpassCallback& callback) {
+  auto target = renderer.GetRenderTargetCache()->CreateOffscreen(
+      *renderer.GetContext(), size, /*mip_count=*/1, "Gaussian Blur Filter",
+      RenderTarget::kDefaultColorAttachmentConfig,
+      /*stencil_attachment_config=*/std::nullopt);
+  if (CanOverwriteGaussian(target.GetRenderTargetPixelFormat())) {
+    auto color = target.GetColorAttachment(0u);
+    color.load_action = LoadAction::kDontCare;
+    target.SetColorAttachment(color, 0u);
+  }
+  return renderer.MakeSubpass("Gaussian Blur Filter", target, command_buffer,
+                              callback);
+}
+
 /// Makes a subpass that will render the scaled down input and add the
 /// transparent gutter required for the blur halo.
 fml::StatusOr<RenderTarget> MakeDownsampleSubpass(
@@ -428,6 +463,10 @@ fml::StatusOr<RenderTarget> MakeDownsampleSubpass(
 
           pass.SetCommandLabel("Gaussian blur downsample");
           auto pipeline_options = OptionsFromPass(pass);
+          pipeline_options.blend_mode =
+              CanOverwriteGaussian(pipeline_options.color_attachment_pixel_format)
+                  ? BlendMode::kSrc
+                  : BlendMode::kSrcOver;
           pipeline_options.primitive_type = PrimitiveType::kTriangleStrip;
           pass.SetPipeline(renderer.GetTexturePipeline(pipeline_options));
 
@@ -461,10 +500,8 @@ fml::StatusOr<RenderTarget> MakeDownsampleSubpass(
 
           return pass.Draw().ok();
         };
-    return renderer.MakeSubpass("Gaussian Blur Filter", pass_args.subpass_size,
-                                command_buffer, subpass_callback,
-                                /*msaa_enabled=*/false,
-                                /*depth_stencil_enabled=*/false);
+    return MakeGaussianSubpass(renderer, pass_args.subpass_size, command_buffer,
+                               subpass_callback);
   } else {
     // This assumes we don't scale below 1/16.
     Scalar edge = 1.0;
@@ -482,6 +519,10 @@ fml::StatusOr<RenderTarget> MakeDownsampleSubpass(
 
           pass.SetCommandLabel("Gaussian blur downsample");
           auto pipeline_options = OptionsFromPass(pass);
+          pipeline_options.blend_mode =
+              CanOverwriteGaussian(pipeline_options.color_attachment_pixel_format)
+                  ? BlendMode::kSrc
+                  : BlendMode::kSrcOver;
           pipeline_options.primitive_type = PrimitiveType::kTriangleStrip;
           if (pass_args.uv_bounds.has_value()) {
             pass.SetPipeline(
@@ -542,10 +583,8 @@ fml::StatusOr<RenderTarget> MakeDownsampleSubpass(
 
           return pass.Draw().ok();
         };
-    return renderer.MakeSubpass("Gaussian Blur Filter", pass_args.subpass_size,
-                                command_buffer, subpass_callback,
-                                /*msaa_enabled=*/false,
-                                /*depth_stencil_enabled=*/false);
+    return MakeGaussianSubpass(renderer, pass_args.subpass_size, command_buffer,
+                               subpass_callback);
   }
 }
 
@@ -577,6 +616,10 @@ fml::StatusOr<RenderTarget> MakeBlurSubpass(
         HostBuffer& data_host_buffer = renderer.GetTransientsDataBuffer();
 
         ContentContextOptions options = OptionsFromPass(pass);
+        options.blend_mode =
+            CanOverwriteGaussian(options.color_attachment_pixel_format)
+                ? BlendMode::kSrc
+                : BlendMode::kSrcOver;
         options.primitive_type = PrimitiveType::kTriangleStrip;
         pass.SetPipeline(renderer.GetGaussianBlurPipeline(options));
 
@@ -616,9 +659,8 @@ fml::StatusOr<RenderTarget> MakeBlurSubpass(
                                 destination_target.value(), command_buffer,
                                 subpass_callback);
   } else {
-    return renderer.MakeSubpass(
-        "Gaussian Blur Filter", subpass_size, command_buffer, subpass_callback,
-        /*msaa_enabled=*/false, /*depth_stencil_enabled=*/false);
+    return MakeGaussianSubpass(renderer, subpass_size, command_buffer,
+                               subpass_callback);
   }
 }
 

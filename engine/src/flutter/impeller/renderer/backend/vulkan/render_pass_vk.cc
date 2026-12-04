@@ -15,10 +15,12 @@
 #include "impeller/core/texture.h"
 #include "impeller/core/vertex_buffer.h"
 #include "impeller/renderer/backend/vulkan/barrier_vk.h"
+#include "impeller/renderer/backend/vulkan/capabilities_vk.h"
 #include "impeller/renderer/backend/vulkan/command_buffer_vk.h"
 #include "impeller/renderer/backend/vulkan/context_vk.h"
 #include "impeller/renderer/backend/vulkan/device_buffer_vk.h"
 #include "impeller/renderer/backend/vulkan/formats_vk.h"
+#include "impeller/renderer/backend/vulkan/pipeline_library_vk.h"
 #include "impeller/renderer/backend/vulkan/pipeline_vk.h"
 #include "impeller/renderer/backend/vulkan/render_pass_builder_vk.h"
 #include "impeller/renderer/backend/vulkan/sampler_vk.h"
@@ -26,6 +28,20 @@
 #include "impeller/renderer/backend/vulkan/texture_vk.h"
 
 namespace impeller {
+
+// The framebuffer keeps native views, while the command buffer retains the
+// actual textures. Weak ownership here avoids keeping its own resolve alive.
+struct FramebufferAttachmentsVK {
+  enum class Role { kColor, kResolve, kDepth, kStencil, kDepthStencil };
+  struct Entry {
+    std::weak_ptr<const TextureSourceVK> owner;
+    vk::ImageView view;
+    size_t index;
+    Role role;
+  };
+  ISize size;
+  std::vector<Entry> entries;
+};
 
 // Warning: if any of the constant values or layouts are changed in the
 // framebuffer fetch shader, then this input binding may need to be
@@ -97,10 +113,10 @@ SharedHandleVK<vk::RenderPass> RenderPassVK::CreateVKRenderPass(
     const SharedHandleVK<vk::RenderPass>& recycled_renderpass,
     const std::shared_ptr<CommandBufferVK>& command_buffer,
     bool is_swapchain) const {
-  if (recycled_renderpass != nullptr) {
-    return recycled_renderpass;
-  }
-
+  // A cached framebuffer is compatible across changes of attachment
+  // load/store actions and layouts. Its render pass must still match the
+  // requested actions: a texture cached by a full-overwrite pass may be
+  // reused by a later pass that needs an actual clear.
   RenderPassBuilderVK builder;
   render_target_.IterateAllColorAttachments([&](size_t bind_point,
                                                 const ColorAttachment&
@@ -133,16 +149,16 @@ SharedHandleVK<vk::RenderPass> RenderPassVK::CreateVKRenderPass(
     );
   }
 
-  auto pass = builder.Build(context.GetDevice());
-
-  if (!pass) {
-    VALIDATION_LOG << "Failed to create render pass for framebuffer.";
-    return {};
-  }
-
-  context.SetDebugName(pass.get(), debug_label_.c_str());
-
-  return MakeSharedVK(std::move(pass));
+  // Keep the validation-time naming behavior while also checking the
+  // full descriptor when the per-texture native object is recycled.
+  bool allow_sharing = true;
+#ifdef IMPELLER_DEBUG
+  const auto& caps = CapabilitiesVK::Cast(*context.GetCapabilities());
+  allow_sharing = !caps.AreValidationsEnabled();
+#endif
+  return PipelineLibraryVK::Cast(*context.GetPipelineLibrary())
+      .GetOrCreateRenderPass(std::move(builder), debug_label_,
+                             recycled_renderpass, allow_sharing);
 }
 
 RenderPassVK::RenderPassVK(const std::shared_ptr<const Context>& context,
@@ -187,9 +203,7 @@ RenderPassVK::RenderPassVK(const std::shared_ptr<const Context>& context,
     return;
   }
 
-  auto framebuffer = (frame_data.framebuffer == nullptr)
-                         ? CreateVKFramebuffer(vk_context, *render_pass_)
-                         : frame_data.framebuffer;
+  auto framebuffer = CreateVKFramebuffer(vk_context, *render_pass_, frame_data);
   if (!framebuffer) {
     VALIDATION_LOG << "Could not create framebuffer.";
     is_valid_ = false;
@@ -290,13 +304,17 @@ bool RenderPassVK::IsValid() const {
 
 void RenderPassVK::OnSetLabel(std::string_view label) {
 #ifdef IMPELLER_DEBUG
-  ContextVK::Cast(*context_).SetDebugName(render_pass_->Get(), label.data());
+  const auto& caps = CapabilitiesVK::Cast(*context_->GetCapabilities());
+  if (caps.AreValidationsEnabled()) {
+    ContextVK::Cast(*context_).SetDebugName(render_pass_->Get(), label.data());
+  }
 #endif  // IMPELLER_DEBUG
 }
 
 SharedHandleVK<vk::Framebuffer> RenderPassVK::CreateVKFramebuffer(
     const ContextVK& context,
-    const vk::RenderPass& pass) const {
+    const vk::RenderPass& pass,
+    FramebufferAndRenderPass& cached) const {
   vk::FramebufferCreateInfo fb_info;
 
   fb_info.renderPass = pass;
@@ -306,37 +324,56 @@ SharedHandleVK<vk::Framebuffer> RenderPassVK::CreateVKFramebuffer(
   fb_info.height = target_size.height;
   fb_info.layers = 1u;
 
+  using Role = FramebufferAttachmentsVK::Role;
   std::array<vk::ImageView, kMaxAttachments> attachments;
+  struct Binding {
+    const TextureVK* texture;
+    size_t index;
+    Role role;
+  };
+  std::array<Binding, kMaxAttachments> bindings;
   size_t count = 0;
-
-  // This bit must be consistent to ensure compatibility with the pass created
-  // earlier. Follow this order: Color attachments, then depth-stencil, then
-  // stencil.
+  const auto& old = cached.attachments;
+  bool matches = cached.framebuffer && old && old->size == target_size;
+  auto add = [&](const std::shared_ptr<Texture>& texture, uint32_t mip,
+                 uint32_t slice, size_t index, Role role) {
+    const auto& texture_vk = TextureVK::Cast(*texture);
+    auto view = texture_vk.GetRenderTargetView(mip, slice);
+    bindings[count] = {&texture_vk, index, role};
+    attachments[count] = view;
+    if (matches) {
+      matches = count < old->entries.size();
+      if (matches) {
+        const auto& entry = old->entries[count];
+        // owner_before identifies the control block even after the previous
+        // image is destroyed and a driver recycles its numeric view handle.
+        auto source = texture_vk.GetTextureSource();
+        matches = entry.view == view && entry.index == index &&
+                  entry.role == role && !entry.owner.owner_before(source) &&
+                  !source.owner_before(entry.owner);
+      }
+    }
+    count++;
+  };
   render_target_.IterateAllColorAttachments(
-      [&attachments, &count](size_t index,
-                             const ColorAttachment& attachment) -> bool {
-        // The bind point doesn't matter here since that information is present
-        // in the render pass.
-        attachments[count++] =
-            TextureVK::Cast(*attachment.texture)
-                .GetRenderTargetView(attachment.mip_level, attachment.slice);
+      [&](size_t index, const ColorAttachment& attachment) -> bool {
+        add(attachment.texture, attachment.mip_level, attachment.slice, index,
+            Role::kColor);
         if (attachment.resolve_texture) {
-          // The resolve texture resolves into its own base level/layer.
-          attachments[count++] = TextureVK::Cast(*attachment.resolve_texture)
-                                     .GetRenderTargetView();
+          add(attachment.resolve_texture, 0, 0, index, Role::kResolve);
         }
         return true;
       });
-
-  if (auto depth = render_target_.GetDepthAttachment(); depth.has_value()) {
-    attachments[count++] =
-        TextureVK::Cast(*depth->texture)
-            .GetRenderTargetView(depth->mip_level, depth->slice);
-  } else if (auto stencil = render_target_.GetStencilAttachment();
-             stencil.has_value()) {
-    attachments[count++] =
-        TextureVK::Cast(*stencil->texture)
-            .GetRenderTargetView(stencil->mip_level, stencil->slice);
+  const auto& depth = render_target_.GetDepthAttachment();
+  const auto& stencil = render_target_.GetStencilAttachment();
+  if (depth) {
+    add(depth->texture, depth->mip_level, depth->slice, 0,
+        stencil ? Role::kDepthStencil : Role::kDepth);
+  } else if (stencil) {
+    add(stencil->texture, stencil->mip_level, stencil->slice, 0, Role::kStencil);
+  }
+  if (matches && count == old->entries.size()) {
+    return cached.framebuffer;
   }
 
   fb_info.setPAttachments(attachments.data());
@@ -350,6 +387,14 @@ SharedHandleVK<vk::Framebuffer> RenderPassVK::CreateVKFramebuffer(
     return {};
   }
 
+  auto key = std::make_shared<FramebufferAttachmentsVK>();
+  key->size = target_size;
+  key->entries.reserve(count);
+  for (size_t i = 0; i < count; i++) {
+    key->entries.push_back({bindings[i].texture->GetTextureSource(),
+                            attachments[i], bindings[i].index, bindings[i].role});
+  }
+  cached.attachments = std::move(key);
   return MakeSharedVK(std::move(framebuffer));
 }
 

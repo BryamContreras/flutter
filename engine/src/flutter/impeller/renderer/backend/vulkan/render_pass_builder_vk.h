@@ -28,6 +28,13 @@ class RenderPassBuilderVK {
 
   RenderPassBuilderVK& operator=(const RenderPassBuilderVK&) = delete;
 
+  RenderPassBuilderVK(RenderPassBuilderVK&&) = default;
+  RenderPassBuilderVK& operator=(RenderPassBuilderVK&&) = default;
+
+  // All subpass references are derived from these attachment descriptions
+  // and binding indices. The dependency list is fixed by Build().
+  bool operator==(const RenderPassBuilderVK&) const = default;
+
   RenderPassBuilderVK& SetColorAttachment(
       size_t index,
       PixelFormat format,
