@@ -273,6 +273,7 @@ RenderPassVK::RenderPassVK(const std::shared_ptr<const Context>& context,
           .setOffset(vk::Offset2D(sc.GetX(), sc.GetY()))
           .setExtent(vk::Extent2D(sc.GetWidth(), sc.GetHeight()));
   command_buffer_vk_.setScissor(0, 1, &scissor);
+  current_scissor_ = sc;
 
   // Set the initial stencil reference.
   command_buffer_vk_.setStencilReference(vk::StencilFaceFlagBits::eFrontAndBack,
@@ -415,6 +416,10 @@ void RenderPassVK::SetViewport(Viewport viewport) {
 
 // |RenderPass|
 void RenderPassVK::SetScissor(IRect32 scissor) {
+  if (current_scissor_ == scissor) {
+    return;
+  }
+  current_scissor_ = scissor;
   vk::Rect2D scissor_vk =
       vk::Rect2D()
           .setOffset(vk::Offset2D(scissor.GetX(), scissor.GetY()))
@@ -546,8 +551,12 @@ fml::Status RenderPassVK::Draw() {
   }
   const auto descriptor_set = descriptor_result.value();
   const auto pipeline_layout = pipeline_vk.GetPipelineLayout();
-  command_buffer_vk_.bindPipeline(vk::PipelineBindPoint::eGraphics,
-                                  pipeline_vk.GetPipeline());
+  // Compare the final VkPipeline, including immutable sampler variants.
+  const auto pipeline = pipeline_vk.GetPipeline();
+  if (bound_graphics_pipeline_ != pipeline) {
+    command_buffer_vk_.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
+    bound_graphics_pipeline_ = pipeline;
+  }
 
   for (auto i = 0u; i < descriptor_write_offset_; i++) {
     write_workspace_[i].dstSet = descriptor_set;

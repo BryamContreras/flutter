@@ -34,6 +34,8 @@ class RenderPassVK final : public RenderPass {
   vk::CommandBuffer command_buffer_vk_;
   std::shared_ptr<Texture> color_image_vk_;
   std::shared_ptr<Texture> resolve_image_vk_;
+  vk::Pipeline bound_graphics_pipeline_;
+  IRect32 current_scissor_;
   uint32_t current_stencil_ = 0;
 
   // Per-command state.

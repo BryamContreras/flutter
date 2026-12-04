@@ -66,7 +66,7 @@ class SweepGradientContents final : public ColorSourceContents {
   Scalar scale_;
   std::vector<Color> colors_;
   std::vector<Scalar> stops_;
-  Entity::TileMode tile_mode_;
+  Entity::TileMode tile_mode_ = Entity::TileMode::kClamp;
   Color decal_border_color_ = Color::BlackTransparent();
 
   SweepGradientContents(const SweepGradientContents&) = delete;

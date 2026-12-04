@@ -62,6 +62,8 @@ enum class AdrenoGPU {
   kAdreno735,
   kAdreno740,
   kAdreno750,
+  // 800s
+  kAdreno830,
   // X
   kAdrenoX145,
   kAdrenoX185,

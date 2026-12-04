@@ -50,6 +50,30 @@ TEST(RenderPassVK, DoesNotRedundantlySetStencil) {
             2);
 }
 
+TEST(RenderPassVK, RepeatedScissorIsScopedToOnePass) {
+  auto context = MockVulkanContextBuilder().Build();
+  RenderTargetAllocator allocator(context->GetResourceAllocator());
+  auto target = allocator.CreateOffscreenMSAA(*context, {20, 20}, 1);
+  const auto calls = GetMockVulkanFunctions(context->GetDevice());
+  const auto count = [&]() {
+    return std::count(calls->begin(), calls->end(), "vkCmdSetScissor");
+  };
+  const auto initial = count();
+  for (int i = 0; i < 2; i++) {
+    auto buffer = context->CreateCommandBuffer();
+    auto pass = buffer->CreateRenderPass(target);
+    ASSERT_TRUE(pass);
+    auto full = IRect32::MakeXYWH(0, 0, 20, 20);
+    auto inner = IRect32::MakeXYWH(2, 1, 5, 8);
+    pass->SetScissor(full);
+    pass->SetScissor(inner);
+    pass->SetScissor(inner);
+    pass->SetScissor(full);
+    EXPECT_EQ(count() - initial, 3 * (i + 1));
+    ASSERT_TRUE(pass->EncodeCommands());
+  }
+}
+
 // Regression guard for the bug where `RenderPassVK::SetViewport` silently
 // dropped the user's X and Y offsets and the depth range, only honoring
 // width and height.

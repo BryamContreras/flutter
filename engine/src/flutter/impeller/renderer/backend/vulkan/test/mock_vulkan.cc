@@ -145,6 +145,8 @@ struct MockVulkanState {
   // When > 0, the next vkCreateImage for a fixed-rate-compressed image returns
   // VK_ERROR_COMPRESSION_EXHAUSTED_EXT and decrements (models PowerVR).
   int compression_exhausted_create_image_failures = 0;
+  VkResult next_descriptor_pool_result = VK_SUCCESS;
+  VkResult next_descriptor_set_result = VK_SUCCESS;
 };
 
 class MockVulkanStatePtr {
@@ -804,9 +806,14 @@ VkResult vkCreateDescriptorPool(VkDevice device,
                                 const VkAllocationCallbacks* pAllocator,
                                 VkDescriptorPool* pDescriptorPool) {
   MockDevice* mock_device = reinterpret_cast<MockDevice*>(device);
+  mock_device->AddCalledFunction("vkCreateDescriptorPool");
+  const VkResult result = g_mock_vulkan_state->next_descriptor_pool_result;
+  g_mock_vulkan_state->next_descriptor_pool_result = VK_SUCCESS;
+  if (result != VK_SUCCESS) {
+    return result;
+  }
   *pDescriptorPool =
       reinterpret_cast<VkDescriptorPool>(new MockDescriptorPool());
-  mock_device->AddCalledFunction("vkCreateDescriptorPool");
   return VK_SUCCESS;
 }
 
@@ -832,7 +839,9 @@ VkResult vkAllocateDescriptorSets(
     VkDescriptorSet* pDescriptorSets) {
   MockDevice* mock_device = reinterpret_cast<MockDevice*>(device);
   mock_device->AddCalledFunction("vkAllocateDescriptorSets");
-  return VK_SUCCESS;
+  const VkResult result = g_mock_vulkan_state->next_descriptor_set_result;
+  g_mock_vulkan_state->next_descriptor_set_result = VK_SUCCESS;
+  return result;
 }
 
 VkResult vkGetPhysicalDeviceSurfaceFormatsKHR(
@@ -1215,6 +1224,11 @@ std::shared_ptr<std::vector<std::string>> GetMockVulkanFunctions(
     VkDevice device) {
   MockDevice* mock_device = reinterpret_cast<MockDevice*>(device);
   return mock_device->GetCalledFunctions();
+}
+
+void SetNextDescriptorResults(VkResult create_pool, VkResult allocate_set) {
+  g_mock_vulkan_state->next_descriptor_pool_result = create_pool;
+  g_mock_vulkan_state->next_descriptor_set_result = allocate_set;
 }
 
 void SetSwapchainImageSize(ISize size) {

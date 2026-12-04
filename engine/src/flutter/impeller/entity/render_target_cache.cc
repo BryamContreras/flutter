@@ -3,10 +3,59 @@
 // found in the LICENSE file.
 
 #include "impeller/entity/render_target_cache.h"
+#include <algorithm>
+#include <iterator>
+
 #include "impeller/core/formats.h"
+#include "impeller/renderer/context.h"
 #include "impeller/renderer/render_target.h"
 
 namespace impeller {
+
+namespace {
+bool MatchesTexture(const std::shared_ptr<Texture>& texture,
+                    StorageMode storage, PixelFormat format) {
+  if (!texture) {
+    return false;
+  }
+  const auto& desc = texture->GetTextureDescriptor();
+  return desc.storage_mode == storage && desc.format == format;
+}
+
+// Load, store and clear are pass operations. Only allocation properties need
+// to match before the previous attachment textures can be reused.
+bool MatchesAttachments(
+    const RenderTarget& target, const Capabilities& caps,
+    std::optional<PixelFormat> color_format, StorageMode color_storage,
+    std::optional<StorageMode> resolve_storage,
+    const std::optional<RenderTarget::AttachmentConfig>& stencil) {
+  const PixelFormat format =
+      color_format.value_or(caps.GetDefaultColorFormat());
+  const auto color = target.GetColorAttachment(0);
+  const bool implicit = resolve_storage && caps.SupportsImplicitResolvingMSAA();
+  if (!MatchesTexture(color.texture,
+                      implicit ? StorageMode::kDevicePrivate : color_storage,
+                      format)) {
+    return false;
+  }
+  if (resolve_storage &&
+      (implicit ? color.resolve_texture != color.texture
+                : color.resolve_texture == color.texture ||
+                      !MatchesTexture(color.resolve_texture, *resolve_storage,
+                                      format))) {
+    return false;
+  }
+  if (stencil) {
+    const auto depth = target.GetDepthAttachment();
+    const auto stencil_attachment = target.GetStencilAttachment();
+    return depth && stencil_attachment &&
+           depth->texture == stencil_attachment->texture &&
+           MatchesTexture(depth->texture, stencil->storage_mode,
+                          caps.GetDefaultDepthStencilFormat());
+  }
+  return true;
+}
+}  // namespace
 
 RenderTargetCache::RenderTargetCache(std::shared_ptr<Allocator> allocator,
                                      uint32_t keep_alive_frame_count)
@@ -22,17 +71,24 @@ void RenderTargetCache::Start() {
 
 void RenderTargetCache::End() {
   cache_disabled_count_ = 0;
-  std::vector<RenderTargetData> retain;
-
-  for (RenderTargetData& td : render_target_data_) {
-    if (td.used_this_frame) {
-      retain.push_back(td);
-    } else if (td.keep_alive_frame_count > 0) {
-      td.keep_alive_frame_count--;
-      retain.push_back(td);
+  auto expires = [](const RenderTargetData& target) {
+    return !target.used_this_frame && target.keep_alive_frame_count == 0;
+  };
+  const auto expired =
+      std::count_if(render_target_data_.begin(), render_target_data_.end(),
+                    expires);
+  if (expired != 0) {
+    std::vector<RenderTargetData> retain;
+    retain.reserve(render_target_data_.size() - expired);
+    std::remove_copy_if(render_target_data_.begin(), render_target_data_.end(),
+                        std::back_inserter(retain), expires);
+    render_target_data_.swap(retain);
+  }
+  for (auto& target : render_target_data_) {
+    if (!target.used_this_frame) {
+      target.keep_alive_frame_count--;
     }
   }
-  render_target_data_.swap(retain);
 }
 
 void RenderTargetCache::DisableCache() {
@@ -77,7 +133,11 @@ RenderTarget RenderTargetCache::CreateOffscreen(
   if (CacheEnabled()) {
     for (RenderTargetData& render_target_data : render_target_data_) {
       const RenderTargetConfig other_config = render_target_data.config;
-      if (!render_target_data.used_this_frame && other_config == config) {
+      if (!render_target_data.used_this_frame && other_config == config &&
+          MatchesAttachments(render_target_data.render_target,
+                             *context.GetCapabilities(), target_pixel_format,
+                             color_attachment_config.storage_mode, std::nullopt,
+                             stencil_attachment_config)) {
         render_target_data.used_this_frame = true;
         render_target_data.keep_alive_frame_count = keep_alive_frame_count_;
         ColorAttachment color0 =
@@ -136,7 +196,12 @@ RenderTarget RenderTargetCache::CreateOffscreenMSAA(
   if (CacheEnabled()) {
     for (RenderTargetData& render_target_data : render_target_data_) {
       const RenderTargetConfig other_config = render_target_data.config;
-      if (!render_target_data.used_this_frame && other_config == config) {
+      if (!render_target_data.used_this_frame && other_config == config &&
+          MatchesAttachments(render_target_data.render_target,
+                             *context.GetCapabilities(), target_pixel_format,
+                             color_attachment_config.storage_mode,
+                             color_attachment_config.resolve_storage_mode,
+                             stencil_attachment_config)) {
         render_target_data.used_this_frame = true;
         render_target_data.keep_alive_frame_count = keep_alive_frame_count_;
         ColorAttachment color0 =

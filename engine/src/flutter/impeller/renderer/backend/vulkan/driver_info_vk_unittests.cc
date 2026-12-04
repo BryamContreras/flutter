@@ -93,6 +93,7 @@ TEST(DriverInfoVKTest, CanBatchSubmitCommandBuffers) {
 
   EXPECT_TRUE(CanBatchSubmitTest("Mali-G51", false));
   EXPECT_TRUE(CanBatchSubmitTest("Adreno (TM) 750", true));
+  EXPECT_TRUE(CanBatchSubmitTest("Adreno (TM) 830", true));
 }
 
 bool CanUsePrimitiveRestartSubmitTest(std::string_view driver_name,
@@ -156,10 +157,16 @@ TEST(DriverInfoVKTest, DriverParsingMali) {
   EXPECT_EQ(GetMaliVersion("Mali-G51-MORE STUFF"), MaliGPU::kG51);
   EXPECT_EQ(GetMaliVersion("Mali-G51"), MaliGPU::kG51);
   EXPECT_EQ(GetMaliVersion("Mali-111111"), MaliGPU::kUnknown);
+  EXPECT_EQ(GetMaliVersion("Immortalis-G715"), MaliGPU::kG715);
+  EXPECT_EQ(GetMaliVersion("Immortalis-G720-MC12"), MaliGPU::kG720);
+  EXPECT_EQ(GetMaliVersion("Immortalis-G925"), MaliGPU::kG925);
+  EXPECT_EQ(GetMaliVersion("Immortalis-G9250"), MaliGPU::kUnknown);
 }
 
 TEST(DriverInfoVKTest, DriverParsingAdreno) {
   EXPECT_EQ(GetAdrenoVersion("Adreno (TM) 540"), AdrenoGPU::kAdreno540);
+  EXPECT_EQ(GetAdrenoVersion("Adreno (TM) 830"), AdrenoGPU::kAdreno830);
+  EXPECT_EQ(GetAdrenoVersion("Adreno (TM) 8300"), AdrenoGPU::kUnknown);
   EXPECT_EQ(GetAdrenoVersion("Foo Bar"), AdrenoGPU::kUnknown);
 }
 

@@ -168,6 +168,9 @@ class MockVulkanContextBuilder {
 /// @brief Override the image size returned by all swapchain images.
 void SetSwapchainImageSize(ISize size);
 
+// Each injected result is consumed by the corresponding next driver call.
+void SetNextDescriptorResults(VkResult create_pool, VkResult allocate_set);
+
 std::vector<VkImageMemoryBarrier>& GetImageMemoryBarriers(
     VkCommandBuffer buffer);
 

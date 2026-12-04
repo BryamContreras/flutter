@@ -24,6 +24,8 @@ const std::unordered_map<std::string_view, AdrenoGPU> kAdrenoVersions = {
     // be any android devices that use these GPUs.
     {"X185", AdrenoGPU::kAdrenoX185},
     {"X145", AdrenoGPU::kAdrenoX145},
+    // 800
+    {"830", AdrenoGPU::kAdreno830},
     // 700
     {"750", AdrenoGPU::kAdreno750},
     {"740", AdrenoGPU::kAdreno740},
@@ -156,6 +158,15 @@ PowerVRGPU GetPowerVRVersion(std::string_view version) {
 }
 
 MaliGPU GetMaliVersion(std::string_view version) {
+  constexpr std::string_view kImmortalis = "Immortalis-";
+  if (version.starts_with(kImmortalis)) {
+    const auto name = version.substr(kImmortalis.size());
+    const auto model = name.substr(0, name.find('-'));
+    if (model == "G715") return MaliGPU::kG715;
+    if (model == "G720") return MaliGPU::kG720;
+    if (model == "G925") return MaliGPU::kG925;
+    return MaliGPU::kUnknown;
+  }
   // These names are usually Mali-VERSION or Mali-Version-EXTRA_CRAP.
   auto dash_pos = version.find("Mali-");
   if (dash_pos == std::string::npos) {

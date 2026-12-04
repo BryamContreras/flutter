@@ -70,7 +70,10 @@ fml::StatusOr<vk::DescriptorSet> DescriptorPoolVK::AllocateDescriptorSets(
   }
 
   if (pools_.empty()) {
-    CreateNewPool(context_vk);
+    auto status = CreateNewPool(context_vk);
+    if (!status.ok()) {
+      return status;
+    }
   }
 
   vk::DescriptorSetAllocateInfo set_info;
@@ -82,19 +85,21 @@ fml::StatusOr<vk::DescriptorSet> DescriptorPoolVK::AllocateDescriptorSets(
   auto result = context_vk.GetDevice().allocateDescriptorSets(&set_info, &set);
   if (result == vk::Result::eErrorOutOfPoolMemory) {
     // If the pool ran out of memory, we need to create a new pool.
-    CreateNewPool(context_vk);
+    auto status = CreateNewPool(context_vk);
+    if (!status.ok()) {
+      return status;
+    }
     set_info.setDescriptorPool(pools_.back().get());
     result = context_vk.GetDevice().allocateDescriptorSets(&set_info, &set);
   }
-  auto lookup_result =
-      descriptor_sets_.try_emplace(pipeline_key, DescriptorCache{});
-  lookup_result.first->second.used.push_back(set);
-
   if (result != vk::Result::eSuccess) {
     VALIDATION_LOG << "Could not allocate descriptor sets: "
                    << vk::to_string(result);
     return fml::Status(fml::StatusCode::kUnknown, "");
   }
+  auto lookup_result =
+      descriptor_sets_.try_emplace(pipeline_key, DescriptorCache{});
+  lookup_result.first->second.used.push_back(set);
   return set;
 }
 

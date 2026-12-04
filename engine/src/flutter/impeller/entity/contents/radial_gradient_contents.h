@@ -64,7 +64,7 @@ class RadialGradientContents final : public ColorSourceContents {
   Scalar radius_;
   std::vector<Color> colors_;
   std::vector<Scalar> stops_;
-  Entity::TileMode tile_mode_;
+  Entity::TileMode tile_mode_ = Entity::TileMode::kClamp;
   Color decal_border_color_ = Color::BlackTransparent();
 
   RadialGradientContents(const RadialGradientContents&) = delete;

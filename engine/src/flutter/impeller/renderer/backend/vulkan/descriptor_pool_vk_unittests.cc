@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include "flutter/testing/testing.h"  // IWYU pragma: keep.
+#include "impeller/base/validation.h"
 #include "impeller/renderer/backend/vulkan/command_buffer_vk.h"
 #include "impeller/renderer/backend/vulkan/descriptor_pool_vk.h"
 #include "impeller/renderer/backend/vulkan/test/mock_vulkan.h"
@@ -20,6 +21,45 @@ TEST(DescriptorPoolRecyclerVKTest, GetDescriptorPoolRecyclerCreatesNewPools) {
   EXPECT_NE(pool1.get(), pool2.get());
 
   context->Shutdown();
+}
+
+TEST(DescriptorPoolRecyclerVKTest,
+     RecoversFromFailedPoolAndOverflowPoolCreation) {
+  ScopedValidationDisable quiet;
+  auto context = MockVulkanContextBuilder().Build();
+  DescriptorPoolVK pool(context);
+  const auto calls = GetMockVulkanFunctions(context->GetDevice());
+  auto allocations = [&] {
+    return std::count(calls->begin(), calls->end(), "vkAllocateDescriptorSets");
+  };
+  const auto initial = allocations();
+  SetNextDescriptorResults(VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_SUCCESS);
+  EXPECT_FALSE(pool.AllocateDescriptorSets({}, 0, *context).ok());
+  EXPECT_EQ(allocations(), initial);
+  ASSERT_TRUE(pool.AllocateDescriptorSets({}, 0, *context).ok());
+  SetNextDescriptorResults(VK_ERROR_OUT_OF_DEVICE_MEMORY,
+                           VK_ERROR_OUT_OF_POOL_MEMORY);
+  EXPECT_FALSE(pool.AllocateDescriptorSets({}, 1, *context).ok());
+  EXPECT_EQ(allocations(), initial + 2);
+  EXPECT_TRUE(pool.AllocateDescriptorSets({}, 1, *context).ok());
+}
+
+TEST(DescriptorPoolRecyclerVKTest, DoesNotRecycleFailedDescriptorSet) {
+  ScopedValidationDisable quiet;
+  auto context = MockVulkanContextBuilder().Build();
+  {
+    DescriptorPoolVK pool(context);
+    SetNextDescriptorResults(VK_SUCCESS, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    EXPECT_FALSE(pool.AllocateDescriptorSets({}, 0, *context).ok());
+  }
+  auto pool = context->GetDescriptorPoolRecycler()->GetDescriptorPool();
+  const auto calls = GetMockVulkanFunctions(context->GetDevice());
+  auto count =
+      std::count(calls->begin(), calls->end(), "vkAllocateDescriptorSets");
+  EXPECT_TRUE(pool->AllocateDescriptorSets({}, 0, *context).ok());
+  EXPECT_EQ(
+      std::count(calls->begin(), calls->end(), "vkAllocateDescriptorSets"),
+      count + 1);
 }
 
 TEST(DescriptorPoolRecyclerVKTest, ReclaimMakesDescriptorPoolAvailable) {

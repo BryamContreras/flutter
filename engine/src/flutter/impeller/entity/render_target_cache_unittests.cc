@@ -44,7 +44,10 @@ class TestAllocator : public Allocator {
     if (should_fail) {
       return nullptr;
     }
-    return std::make_shared<MockTexture>(desc);
+    auto texture = std::make_shared<::testing::NiceMock<MockTexture>>(desc);
+    ON_CALL(*texture, IsValid()).WillByDefault(::testing::Return(true));
+    ON_CALL(*texture, GetSize()).WillByDefault(::testing::Return(desc.size));
+    return texture;
   };
 
   bool should_fail = false;
@@ -104,6 +107,23 @@ TEST_P(RenderTargetCacheTest, CachesUsedTexturesAcrossFramesWithKeepAlive) {
   EXPECT_EQ(render_target_cache.CachedTextureCount(), 0u);
 }
 
+TEST_P(RenderTargetCacheTest, KeepsStorageWhenNoEntryExpires) {
+  RenderTargetCache cache(GetContext()->GetResourceAllocator(), 1);
+  cache.Start();
+  ASSERT_TRUE(cache.CreateOffscreen(*GetContext(), {8, 16}, 1).IsValid());
+  const auto address =
+      reinterpret_cast<uintptr_t>(&*cache.GetRenderTargetDataBegin());
+  cache.End();
+  cache.Start();
+  cache.End();  // The unused entry survives this frame, with zero remaining.
+  ASSERT_EQ(cache.CachedTextureCount(), 1u);
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(&*cache.GetRenderTargetDataBegin()),
+            address);
+  cache.Start();
+  cache.End();
+  EXPECT_EQ(cache.CachedTextureCount(), 0u);
+}
+
 TEST_P(RenderTargetCacheTest, DoesNotPersistFailedAllocations) {
   ScopedValidationDisable disable;
   auto allocator = std::make_shared<TestAllocator>();
@@ -143,6 +163,80 @@ TEST_P(RenderTargetCacheTest, CachedTextureGetsNewAttachmentConfig) {
   // but with attributes from the second AttachmentConfig.
   EXPECT_EQ(color2.texture, color1.texture);
   EXPECT_EQ(color2.clear_color, Color::Red());
+}
+
+TEST_P(RenderTargetCacheTest, MatchesColorFormatAndStorageBeforeReuse) {
+  auto allocator = std::make_shared<TestAllocator>();
+  RenderTargetCache cache(allocator);
+  auto color = RenderTarget::kDefaultColorAttachmentConfig;
+  auto stencil = RenderTarget::kDefaultStencilAttachmentConfig;
+  auto frame = [&](PixelFormat format) {
+    cache.Start();
+    auto target =
+        cache.CreateOffscreen(*GetContext(), {12, 16}, 1, "cache", color,
+                              stencil, nullptr, nullptr, format);
+    cache.End();
+    return target;
+  };
+  auto first =
+      frame(PixelFormat::kR8G8B8A8UNormInt).GetColorAttachment(0).texture;
+  auto second =
+      frame(PixelFormat::kR16G16B16A16Float).GetColorAttachment(0).texture;
+  ASSERT_NE(first, second);
+  EXPECT_EQ(second->GetTextureDescriptor().format,
+            PixelFormat::kR16G16B16A16Float);
+  EXPECT_EQ(
+      first,
+      frame(PixelFormat::kR8G8B8A8UNormInt).GetColorAttachment(0).texture);
+  color.storage_mode = StorageMode::kHostVisible;
+  auto host = frame(PixelFormat::kR8G8B8A8UNormInt);
+  EXPECT_EQ(
+      host.GetColorAttachment(0).texture->GetTextureDescriptor().storage_mode,
+      StorageMode::kHostVisible);
+  stencil.storage_mode = StorageMode::kDevicePrivate;
+  auto private_depth =
+      frame(PixelFormat::kR8G8B8A8UNormInt).GetDepthAttachment();
+  ASSERT_TRUE(private_depth);
+  EXPECT_EQ(private_depth->texture->GetTextureDescriptor().storage_mode,
+            StorageMode::kDevicePrivate);
+}
+
+TEST_P(RenderTargetCacheTest, MatchesMultisampleAndResolveAllocations) {
+  auto allocator = std::make_shared<TestAllocator>();
+  RenderTargetCache cache(allocator);
+  auto color = RenderTarget::kDefaultColorAttachmentConfigMSAA;
+  auto frame = [&](PixelFormat format) {
+    cache.Start();
+    auto target = cache.CreateOffscreenMSAA(*GetContext(), {12, 16}, 1, "cache",
+                                            color, std::nullopt, nullptr,
+                                            nullptr, nullptr, format);
+    cache.End();
+    return target.GetColorAttachment(0);
+  };
+  auto first = frame(PixelFormat::kR8G8B8A8UNormInt);
+  auto second = frame(PixelFormat::kR16G16B16A16Float);
+  ASSERT_NE(first.texture, second.texture);
+  EXPECT_EQ(second.texture->GetTextureDescriptor().format,
+            PixelFormat::kR16G16B16A16Float);
+  EXPECT_EQ(first.texture, frame(PixelFormat::kR8G8B8A8UNormInt).texture);
+  color.resolve_storage_mode = StorageMode::kHostVisible;
+  auto new_resolve = frame(PixelFormat::kR8G8B8A8UNormInt);
+  if (!GetContext()->GetCapabilities()->SupportsImplicitResolvingMSAA()) {
+    EXPECT_NE(new_resolve.resolve_texture, first.resolve_texture);
+    EXPECT_EQ(new_resolve.resolve_texture->GetTextureDescriptor().storage_mode,
+              StorageMode::kHostVisible);
+  }
+  color.storage_mode = StorageMode::kHostVisible;
+  auto changed = frame(PixelFormat::kR8G8B8A8UNormInt);
+  if (GetContext()->GetCapabilities()->SupportsImplicitResolvingMSAA()) {
+    EXPECT_EQ(changed.texture, changed.resolve_texture);
+    EXPECT_EQ(changed.texture, first.texture);
+  } else {
+    EXPECT_EQ(changed.texture->GetTextureDescriptor().storage_mode,
+              StorageMode::kHostVisible);
+    EXPECT_EQ(changed.resolve_texture->GetTextureDescriptor().storage_mode,
+              StorageMode::kHostVisible);
+  }
 }
 
 TEST_P(RenderTargetCacheTest, CreateWithEmptySize) {
