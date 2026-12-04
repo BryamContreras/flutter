@@ -118,7 +118,8 @@ std::optional<Entity> RuntimeEffectFilterContents::RenderFilter(
       // In order to maintain precise coordinates in the fragment shader we need
       // to eliminate the padding typically given to RenderToSnapshot results.
       input_snapshot = anonymous_contents->RenderToSnapshot(
-          renderer, entity, {.coverage_expansion = 0});
+          renderer, entity,
+          {.coverage_expansion = 0, .depth_stencil_enabled = false});
       if (!input_snapshot.has_value()) {
         return std::nullopt;
       }

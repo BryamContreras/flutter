@@ -89,6 +89,8 @@ class Contents {
     int32_t mip_count = 1;
     std::string_view label = "Snapshot";
     int32_t coverage_expansion = 1;
+    // May be disabled for a private draw that cannot observe depth or stencil.
+    bool depth_stencil_enabled = true;
   };
 
   //----------------------------------------------------------------------------

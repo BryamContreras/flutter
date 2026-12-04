@@ -890,7 +890,13 @@ uint32_t CapabilitiesVK::GetMaxSamplerAnisotropy() const {
   return max_sampler_anisotropy_;
 }
 
+bool CapabilitiesVK::SupportsCombinedGaussianBlurCommandBuffer() const {
+  return supports_combined_gaussian_blur_command_buffer_;
+}
+
 void CapabilitiesVK::ApplyWorkarounds(const WorkaroundsVK& workarounds) {
+  supports_combined_gaussian_blur_command_buffer_ =
+      !workarounds.split_gaussian_blur_command_buffers;
   has_primitive_restart_ = !workarounds.slow_primitive_restart_performance;
   has_framebuffer_fetch_ = !workarounds.input_attachment_self_dependency_broken;
 }

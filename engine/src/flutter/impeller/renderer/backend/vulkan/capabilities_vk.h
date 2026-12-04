@@ -252,6 +252,9 @@ class CapabilitiesVK final : public Capabilities,
   bool SupportsCompute() const override;
 
   // |Capabilities|
+  bool SupportsCombinedGaussianBlurCommandBuffer() const override;
+
+  // |Capabilities|
   bool SupportsComputeSubgroups() const override;
 
   // |Capabilities|
@@ -355,6 +358,7 @@ class CapabilitiesVK final : public Capabilities,
   vk::PhysicalDeviceProperties device_properties_;
   size_t minimum_uniform_alignment_ = 256;
   size_t minimum_storage_alignment_ = 256;
+  bool supports_combined_gaussian_blur_command_buffer_ = false;
   bool supports_compute_subgroups_ = false;
   bool supports_device_transient_textures_ = false;
   bool supports_texture_fixed_rate_compression_ = false;

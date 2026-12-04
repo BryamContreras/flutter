@@ -52,6 +52,11 @@ class Capabilities {
   ///         ```
   virtual bool SupportsFramebufferFetch() const = 0;
 
+  /// Whether this backend can record dependent Gaussian blur passes together.
+  virtual bool SupportsCombinedGaussianBlurCommandBuffer() const {
+    return false;
+  }
+
   /// @brief  Whether the context backend supports `ComputePass`.
   virtual bool SupportsCompute() const = 0;
 

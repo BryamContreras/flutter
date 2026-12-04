@@ -861,14 +861,10 @@ std::optional<Entity> GaussianBlurFilterContents::RenderFilter(
     return result;
   }
 
-  // Note: The code below uses three different command buffers when it would be
-  // possible to combine the operations into a single buffer. From testing and
-  // user bug reports (see https://github.com/flutter/flutter/issues/154046 ),
-  // this sometimes causes deviceLost errors on older Adreno devices. Breaking
-  // the work up into three different command buffers seems to prevent this
-  // crash.
-  std::shared_ptr<CommandBuffer> command_buffer_1 =
-      renderer.GetContext()->CreateCommandBuffer();
+  const auto context = renderer.GetContext();
+  const bool combine_commands =
+      renderer.GetDeviceCapabilities().SupportsCombinedGaussianBlurCommandBuffer();
+  auto command_buffer_1 = context->CreateCommandBuffer();
   if (!command_buffer_1) {
     return std::nullopt;
   }
@@ -890,8 +886,8 @@ std::optional<Entity> GaussianBlurFilterContents::RenderFilter(
 
   Quad blur_uvs = {Point(0, 0), Point(1, 0), Point(0, 1), Point(1, 1)};
 
-  std::shared_ptr<CommandBuffer> command_buffer_2 =
-      renderer.GetContext()->CreateCommandBuffer();
+  auto command_buffer_2 =
+      combine_commands ? command_buffer_1 : context->CreateCommandBuffer();
   if (!command_buffer_2) {
     return std::nullopt;
   }
@@ -914,8 +910,8 @@ std::optional<Entity> GaussianBlurFilterContents::RenderFilter(
     return std::nullopt;
   }
 
-  std::shared_ptr<CommandBuffer> command_buffer_3 =
-      renderer.GetContext()->CreateCommandBuffer();
+  auto command_buffer_3 =
+      combine_commands ? command_buffer_1 : context->CreateCommandBuffer();
   if (!command_buffer_3) {
     return std::nullopt;
   }
@@ -944,12 +940,12 @@ std::optional<Entity> GaussianBlurFilterContents::RenderFilter(
     return std::nullopt;
   }
 
-  if (!(renderer.GetContext()->EnqueueCommandBuffer(
-            std::move(command_buffer_1)) &&
-        renderer.GetContext()->EnqueueCommandBuffer(
-            std::move(command_buffer_2)) &&
-        renderer.GetContext()->EnqueueCommandBuffer(
-            std::move(command_buffer_3)))) {
+  if (!context->EnqueueCommandBuffer(std::move(command_buffer_1))) {
+    return std::nullopt;
+  }
+  if (!combine_commands &&
+      !(context->EnqueueCommandBuffer(std::move(command_buffer_2)) &&
+        context->EnqueueCommandBuffer(std::move(command_buffer_3)))) {
     return std::nullopt;
   }
 

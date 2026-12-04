@@ -96,6 +96,32 @@ TEST(DriverInfoVKTest, CanBatchSubmitCommandBuffers) {
   EXPECT_TRUE(CanBatchSubmitTest("Adreno (TM) 830", true));
 }
 
+TEST(DriverInfoVKTest, CombinedGaussianBlurPreservesDriverWorkarounds) {
+  const auto can_combine = [](uint32_t vendor, VkPhysicalDeviceType type,
+                              std::string_view name) {
+    const auto context =
+        MockVulkanContextBuilder()
+            .SetPhysicalPropertiesCallback(
+                [&](VkPhysicalDevice, VkPhysicalDeviceProperties* props) {
+                  props->vendorID = vendor;
+                  props->deviceType = type;
+                  name.copy(props->deviceName, name.size());
+                  props->deviceName[name.size()] = '\0';
+                })
+            .Build();
+    return context->GetCapabilities()->SupportsCombinedGaussianBlurCommandBuffer();
+  };
+  constexpr auto integrated = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+  constexpr auto cpu = VK_PHYSICAL_DEVICE_TYPE_CPU;
+  EXPECT_TRUE(can_combine(0x168C, integrated, "Adreno (TM) 830"));
+  EXPECT_FALSE(can_combine(0x168C, integrated, "Adreno (TM) 660"));
+  EXPECT_FALSE(can_combine(0x168C, integrated, "Adreno (TM) 8300"));
+  EXPECT_FALSE(can_combine(0x13B5, integrated, "Adreno (TM) 830"));
+  EXPECT_TRUE(can_combine(VK_VENDOR_ID_MESA, cpu, "llvmpipe (LLVM 19)"));
+  EXPECT_FALSE(can_combine(VK_VENDOR_ID_MESA, integrated, "llvmpipe (LLVM 19)"));
+  EXPECT_FALSE(can_combine(VK_VENDOR_ID_MESA, cpu, "another CPU driver"));
+}
+
 bool CanUsePrimitiveRestartSubmitTest(std::string_view driver_name,
                                       bool qc = true) {
   auto const context =

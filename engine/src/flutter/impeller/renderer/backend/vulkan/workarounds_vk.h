@@ -23,6 +23,11 @@ struct WorkaroundsVK {
   /// be logically combined.
   bool batch_submit_command_buffer_timeout = false;
 
+  /// Recording dependent Gaussian passes in one command buffer resulted in
+  /// device loss on older Adrenos (flutter/flutter#154046). Retain separate
+  /// command buffers on drivers outside the experiment.
+  bool split_gaussian_blur_command_buffers = true;
+
   /// On older 600 Series Adreno the input attachment / self dependency
   /// cycle for programmable blending is broken.
   ///

@@ -13,6 +13,13 @@ WorkaroundsVK GetWorkaroundsFromDriverInfo(DriverInfoVK& driver_info) {
   const auto& adreno_gpu = driver_info.GetAdrenoGPUInfo();
   const auto& powervr_gpu = driver_info.GetPowerVRGPUInfo();
 
+  const bool is_lavapipe =
+      driver_info.GetVendor() == VendorVK::kMesa &&
+      driver_info.GetDeviceType() == DeviceTypeVK::kCPU &&
+      driver_info.GetDriverName().starts_with("llvmpipe (");
+  workarounds.split_gaussian_blur_command_buffers =
+      adreno_gpu != AdrenoGPU::kAdreno830 && !is_lavapipe;
+
   if (adreno_gpu.has_value()) {
     workarounds.slow_primitive_restart_performance = true;
     workarounds.broken_mipmap_generation = true;
