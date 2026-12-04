@@ -25,9 +25,25 @@ vec4 Sample(vec2 uv);
 void main() {
   vec4 total = vec4(0.0);
   for (float i = -frag_info.edge; i <= frag_info.edge; i += 2) {
-    for (float j = -frag_info.edge; j <= frag_info.edge; j += 2) {
+    if (frag_info.edge == 1.0) {
+      // Two taps per row in the smallest kernel.
+      float j = -frag_info.edge;
       total += (Sample(v_texture_coords + frag_info.pixel_size * vec2(i, j)) *
                 frag_info.ratio);
+      total += (Sample(v_texture_coords + frag_info.pixel_size * vec2(i, j + 2)) *
+                frag_info.ratio);
+    } else {
+      // Four or eight taps per row. Keep the original i-major accumulation.
+      for (float j = -frag_info.edge; j <= frag_info.edge; j += 8) {
+        total += (Sample(v_texture_coords + frag_info.pixel_size * vec2(i, j)) *
+                  frag_info.ratio);
+        total += (Sample(v_texture_coords + frag_info.pixel_size * vec2(i, j + 2)) *
+                  frag_info.ratio);
+        total += (Sample(v_texture_coords + frag_info.pixel_size * vec2(i, j + 4)) *
+                  frag_info.ratio);
+        total += (Sample(v_texture_coords + frag_info.pixel_size * vec2(i, j + 6)) *
+                  frag_info.ratio);
+      }
     }
   }
   frag_color = total;
