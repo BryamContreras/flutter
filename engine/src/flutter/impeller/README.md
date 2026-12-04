@@ -197,12 +197,14 @@ under the `<application>` tag.
     android:value="false" />
 ```
 
-During development, to try Impeller with OpenGL in your application, add the following
-to your `AndroidManifest.xml` file under the `<application>` tag:
-
-> [!Warning]
-> Selecting the Impeller backend this way will only work in `debug` and `profile`
-> runtime modes.
+To prefer an Impeller backend in your Android application, add the following
+to your `AndroidManifest.xml` file under the `<application>` tag. On this custom
+engine, Release prefers the requested backend while retaining normal Android
+eligibility checks and falling back if that backend cannot be initialized.
+Use `opengles` or `vulkan`. Leaving the property out preserves the automatic
+selection (Vulkan first on supported devices). Unrecognized values also use
+automatic selection. Debug and Profile keep their explicit backend testing
+behavior.
 
 ```xml
   <meta-data

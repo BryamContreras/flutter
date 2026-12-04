@@ -23,7 +23,8 @@ namespace flutter {
 class AndroidContextDynamicImpeller : public AndroidContext {
  public:
   explicit AndroidContextDynamicImpeller(
-      const AndroidContext::ContextSettings& settings);
+      const AndroidContext::ContextSettings& settings,
+      bool prefer_opengles = false);
 
   ~AndroidContextDynamicImpeller();
 
@@ -49,6 +50,7 @@ class AndroidContextDynamicImpeller : public AndroidContext {
 
  private:
   const AndroidContext::ContextSettings settings_;
+  const bool prefer_opengles_;
   std::shared_ptr<AndroidContextGLImpeller> gl_context_;
   std::shared_ptr<AndroidContextVKImpeller> vk_context_;
 

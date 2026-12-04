@@ -278,8 +278,9 @@ AndroidRenderingAPI FlutterMain::SelectedRenderingAPI(
     return AndroidRenderingAPI::kSoftware;
   }
 
-  // Debug/Profile only functionality for testing a specific
-  // backend configuration.
+  // Debug/Profile can force a backend for testing. Release applies the
+  // preference during deferred context creation, after the normal eligibility
+  // checks below, and retains the automatic compatibility and fallback path.
 #ifndef FLUTTER_RELEASE
   if (settings.requested_rendering_backend == "opengles" &&
       settings.enable_impeller) {

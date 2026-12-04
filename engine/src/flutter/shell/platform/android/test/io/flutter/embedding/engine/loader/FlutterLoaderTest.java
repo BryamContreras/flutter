@@ -866,20 +866,42 @@ public class FlutterLoaderTest {
   }
 
   @Test
-  public void itSetsImpellerBackendFromMetadata() {
-    String expectedImpellerBackend = "Vulkan";
-
-    // Test debug mode.
+  public void itSetsVulkanImpellerBackendFromMetadata() {
     testFlagFromMetadataPresent(
-        "io.flutter.embedding.android.ImpellerBackend",
-        expectedImpellerBackend,
-        "--impeller-backend=" + expectedImpellerBackend);
-
-    // Test release mode.
+        "io.flutter.embedding.android.ImpellerBackend", "vulkan", "--impeller-backend=vulkan");
     testFlagFromMetadataPresentInReleaseMode(
-        "io.flutter.embedding.android.ImpellerBackend",
-        expectedImpellerBackend,
-        "--impeller-backend=" + expectedImpellerBackend);
+        "io.flutter.embedding.android.ImpellerBackend", "vulkan", "--impeller-backend=vulkan");
+  }
+
+  @Test
+  public void itSetsOpenGLESImpellerBackendFromMetadata() {
+    testFlagFromMetadataPresent(
+        "io.flutter.embedding.android.ImpellerBackend", "opengles", "--impeller-backend=opengles");
+    testFlagFromMetadataPresentInReleaseMode(
+        "io.flutter.embedding.android.ImpellerBackend", "opengles", "--impeller-backend=opengles");
+  }
+
+  @Test
+  public void itDoesNotSetImpellerBackendWhenMetadataIsAbsentInRelease() {
+    FlutterJNI mockFlutterJNI = mock(FlutterJNI.class);
+    FlutterLoader flutterLoader = new FlutterLoader(mockFlutterJNI);
+    ctx.getApplicationInfo().metaData = new Bundle();
+    flutterLoader.startInitialization(ctx, new FlutterLoader.Settings());
+    flutterLoader.ensureInitializationComplete(ctx, null, true);
+    shadowOf(getMainLooper()).idle();
+
+    ArgumentCaptor<String[]> shellArgsCaptor = ArgumentCaptor.forClass(String[].class);
+    verify(mockFlutterJNI, times(1))
+        .init(
+            eq(ctx),
+            shellArgsCaptor.capture(),
+            anyString(),
+            anyString(),
+            anyString(),
+            anyLong(),
+            anyInt());
+    assertFalse(
+        Arrays.stream(shellArgsCaptor.getValue()).anyMatch(arg -> arg.startsWith("--impeller-backend=")));
   }
 
   @Test

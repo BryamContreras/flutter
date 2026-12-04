@@ -10,6 +10,27 @@
 namespace flutter {
 namespace testing {
 
+#if !SLIMPELLER && defined(FLUTTER_RELEASE)
+TEST(AndroidPlatformView, ReleaseBackendPreferencePreservesEligibility) {
+  Settings settings;
+  settings.enable_software_rendering = false;
+  settings.enable_impeller = true;
+  const auto automatic = FlutterMain::SelectedRenderingAPI(settings, 29);
+  for (const char* backend : {"opengles", "vulkan", "invalid", ""}) {
+    settings.requested_rendering_backend = backend;
+    EXPECT_EQ(FlutterMain::SelectedRenderingAPI(settings, 29), automatic);
+    EXPECT_EQ(FlutterMain::SelectedRenderingAPI(settings, 28),
+              AndroidRenderingAPI::kSkiaOpenGLES);
+  }
+  settings.enable_impeller = false;
+  for (const char* backend : {"opengles", "vulkan"}) {
+    settings.requested_rendering_backend = backend;
+    EXPECT_EQ(FlutterMain::SelectedRenderingAPI(settings, 37),
+              AndroidRenderingAPI::kSkiaOpenGLES);
+  }
+}
+#endif  // !SLIMPELLER && defined(FLUTTER_RELEASE)
+
 // TODO(matanlurey): Re-enable.
 //
 // This test (and the entire suite) was skipped on CI (see

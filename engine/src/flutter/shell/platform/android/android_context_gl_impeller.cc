@@ -169,7 +169,8 @@ AndroidContextGLImpeller::AndroidContextGLImpeller(
   // some surface.
   auto offscreen_surface =
       display_->CreatePixelBufferSurface(*offscreen_config, 1u, 1u);
-  if (!offscreen_context->MakeCurrent(*offscreen_surface)) {
+  if (!offscreen_surface ||
+      !offscreen_context->MakeCurrent(*offscreen_surface)) {
     FML_LOG(ERROR) << "Could not make offscreen context current.";
     return;
   }

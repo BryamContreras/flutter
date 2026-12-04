@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "flutter/impeller/base/validation.h"
+#include "flutter/shell/platform/android/android_impeller_backend_selection.h"
 #include "shell/platform/android/android_rendering_selector.h"
 
 namespace fs = std::filesystem;
@@ -145,9 +146,11 @@ GetActualRenderingAPIForImpeller(
 }  // namespace
 
 AndroidContextDynamicImpeller::AndroidContextDynamicImpeller(
-    const AndroidContext::ContextSettings& settings)
+    const AndroidContext::ContextSettings& settings,
+    bool prefer_opengles)
     : AndroidContext(AndroidRenderingAPI::kImpellerVulkan),
-      settings_(settings) {}
+      settings_(settings),
+      prefer_opengles_(prefer_opengles) {}
 
 AndroidContextDynamicImpeller::~AndroidContextDynamicImpeller() = default;
 
@@ -186,13 +189,28 @@ void AndroidContextDynamicImpeller::SetupImpellerContext() {
   if (vk_context_ || gl_context_) {
     return;
   }
-  vk_context_ = GetActualRenderingAPIForImpeller(android_get_device_api_level(),
-                                                 settings_);
-  if (!vk_context_) {
-    gl_context_ = std::make_shared<AndroidContextGLImpeller>(
-        std::make_unique<impeller::egl::Display>(),
-        settings_.enable_gpu_tracing);
-  }
+  const bool initialized = TryInitializeImpellerBackend(
+      prefer_opengles_,
+      [this]() {
+        vk_context_ = GetActualRenderingAPIForImpeller(
+            android_get_device_api_level(), settings_);
+        return vk_context_ != nullptr;
+      },
+      [this]() {
+        gl_context_ = std::make_shared<AndroidContextGLImpeller>(
+            std::make_unique<impeller::egl::Display>(),
+            settings_.enable_gpu_tracing);
+        if (gl_context_->IsValid()) {
+          return true;
+        }
+        gl_context_.reset();
+        if (prefer_opengles_) {
+          FML_LOG(WARNING) << "Requested OpenGLES backend could not initialize. "
+                              "Trying Vulkan.";
+        }
+        return false;
+      });
+  FML_CHECK(initialized) << "Neither Impeller backend could be initialized.";
 }
 
 }  // namespace flutter
